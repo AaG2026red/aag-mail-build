@@ -1,1 +1,76 @@
+name: AaG Mailbibliotheken bauen
 
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Mailbibliotheken installieren
+        run: |
+          npm init -y
+          npm install --save-exact --ignore-scripts mysql2@3.26.1 imapflow nodemailer mailparser
+          npm audit --omit=dev --audit-level=moderate
+          npm ci --ignore-scripts
+
+      - name: Bibliotheken testen
+        run: |
+          node <<'EOF'
+          const assert = require('node:assert/strict');
+          const { ImapFlow } = require('imapflow');
+          const nodemailer = require('nodemailer');
+          const { simpleParser } = require('mailparser');
+
+          async function test() {
+            assert.equal(typeof ImapFlow, 'function');
+            const transport = nodemailer.createTransport({
+              streamTransport: true,
+              buffer: true
+            });
+            const message = await transport.sendMail({
+              from: 'test@example.invalid',
+              to: 'test@example.invalid',
+              subject: 'AaG Prüfung',
+              text: 'Grüße aus der Redaktion',
+              attachments: [{
+                filename: 'test.txt',
+                content: 'Testinhalt'
+              }]
+            });
+            const parsed = await simpleParser(message.message);
+            assert.equal(parsed.subject, 'AaG Prüfung');
+            assert.equal(parsed.text.trim(), 'Grüße aus der Redaktion');
+            assert.equal(parsed.attachments.length, 1);
+            transport.close();
+            console.log('Mailbibliotheken erfolgreich getestet');
+          }
+
+          test().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+      - name: Buildpaket erstellen
+        run: |
+          mkdir -p build-result
+          cp package.json package-lock.json build-result/
+          tar -czf build-result/node_modules.tar.gz node_modules
+
+      - name: Buildpaket bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: AaG_Mail_Build_Ergebnis
+          path: build-result/
+          retention-days: 7
